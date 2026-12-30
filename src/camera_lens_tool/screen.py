@@ -27,14 +27,14 @@ from camera_lens_tool.lens import (
 )
 
 # One step is one key press in an earlier version of this tool, or one percent for a crop. low and high count
-# steps from the default. Knobs with a group are folded away under its name; knobs with a model show for that
-# lens only.
+# steps from the default. Knobs with a group are folded away under its name; knobs with models show for those
+# only, and the others for both wall camera models.
 KNOBS = {
     "barrel": {
         "label": "Barrel",
         "text": "Left straightens lines that bow outwards. Right bows them more.",
         "keys": ["x_factor", "y_factor", "z_factor"],
-        "model": "ptlens",
+        "models": ["ptlens"],
         "step": 0.002,
         "low": -30,
         "high": 30,
@@ -46,7 +46,7 @@ KNOBS = {
         "step": 0.1,
         "low": -15,
         "high": 34,
-        "model": "curve",
+        "models": ["curve"],
     },
     "rotate": {
         "label": "Rotate",
@@ -72,6 +72,53 @@ KNOBS = {
         "low": -5,
         "high": 10,
     },
+    "views": {
+        "label": "Views",
+        "text": "How many upright views stand round the top view. Each is one more picture for your detector. "
+        "For 6 views set Overlap to 50 percent, for 7 or 8 to 60.",
+        "keys": ["views"],
+        "step": 1,
+        "low": -3,
+        "high": 3,
+        "models": ["ceiling"],
+    },
+    "top": {
+        "label": "Top view",
+        "text": "How far out the flat picture from straight above looks. All the way left leaves it out. "
+        "Under a 2.5 m ceiling set it to 65 percent.",
+        "keys": ["top_r"],
+        "step": 0.05,
+        "low": -10,
+        "high": 6,
+        "models": ["ceiling"],
+    },
+    "inner": {
+        "label": "Inner edge",
+        "text": "Where the upright views start. Left brings them closer to the spot under the camera.",
+        "keys": ["lower_r"],
+        "step": 0.01,
+        "low": -15,
+        "high": 25,
+        "models": ["ceiling"],
+    },
+    "reach": {
+        "label": "Reach",
+        "text": "How far out the upright views look. Right goes to the edge of the lens circle.",
+        "keys": ["upper_r"],
+        "step": 0.05,
+        "low": -8,
+        "high": 2,
+        "models": ["ceiling"],
+    },
+    "overlap": {
+        "label": "Overlap",
+        "text": "How much neighbouring views share, so a person between two is whole in one of them.",
+        "keys": ["overlap"],
+        "step": 0.05,
+        "low": -8,
+        "high": 4,
+        "models": ["ceiling"],
+    },
     "a": {
         "label": "Lens number a",
         "text": "Bends the outer edge most.",
@@ -80,7 +127,7 @@ KNOBS = {
         "low": -50,
         "high": 50,
         "group": "Fine tuning: the three lens numbers inside Barrel",
-        "model": "ptlens",
+        "models": ["ptlens"],
     },
     "b": {
         "label": "Lens number b",
@@ -90,7 +137,7 @@ KNOBS = {
         "low": -50,
         "high": 50,
         "group": "Fine tuning: the three lens numbers inside Barrel",
-        "model": "ptlens",
+        "models": ["ptlens"],
     },
     "c": {
         "label": "Lens number c",
@@ -100,7 +147,7 @@ KNOBS = {
         "low": -50,
         "high": 50,
         "group": "Fine tuning: the three lens numbers inside Barrel",
-        "model": "ptlens",
+        "models": ["ptlens"],
     },
     "shape": {
         "label": "Curve shape",
@@ -109,18 +156,18 @@ KNOBS = {
         "step": 0.01,
         "low": 0,
         "high": 99,
-        "model": "curve",
-        "group": "Fine tuning: the curve and the round lens picture",
+        "models": ["curve"],
+        "group": "Fine tuning: the curve",
     },
     "circle": {
         "label": "Lens circle",
-        "text": "Fit the ring to the edge of the round lens picture. Nothing beyond it is shown.",
+        "text": "Fit the ring to the edge of the round lens picture. Nothing beyond it is used.",
         "keys": ["circle"],
         "step": 0.01,
         "low": -32,
         "high": 58,
-        "model": "curve",
-        "group": "Fine tuning: the curve and the round lens picture",
+        "models": ["curve", "ceiling"],
+        "group": "Fine tuning: the round lens picture",
     },
     "centre_across": {
         "label": "Lens centre sideways",
@@ -129,8 +176,8 @@ KNOBS = {
         "step": 0.005,
         "low": -50,
         "high": 50,
-        "model": "curve",
-        "group": "Fine tuning: the curve and the round lens picture",
+        "models": ["curve", "ceiling"],
+        "group": "Fine tuning: the round lens picture",
     },
     "centre_down": {
         "label": "Lens centre up and down",
@@ -139,8 +186,8 @@ KNOBS = {
         "step": 0.005,
         "low": -50,
         "high": 50,
-        "model": "curve",
-        "group": "Fine tuning: the curve and the round lens picture",
+        "models": ["curve", "ceiling"],
+        "group": "Fine tuning: the round lens picture",
     },
     "soft_rim": {
         "label": "Soft rim",
@@ -149,8 +196,18 @@ KNOBS = {
         "step": 1.1,  # the only value an earlier version of this tool used
         "low": 0,
         "high": 1,
-        "model": "curve",
-        "group": "Fine tuning: the curve and the round lens picture",
+        "models": ["curve"],
+        "group": "Fine tuning: the curve",
+    },
+    "lens_angle": {
+        "label": "Lens angle",
+        "text": "Degrees the lens sees from edge to edge, from its data sheet. It keeps the top view flat.",
+        "keys": ["lens_angle"],
+        "step": 5,
+        "low": -12,
+        "high": 8,
+        "models": ["ceiling"],
+        "group": "Fine tuning: the lens angle",
     },
     "sideways": {
         "label": "Move sideways",
@@ -249,7 +306,7 @@ def knob_picture(name, end):
     for y in range(tile, height, tile):
         cv2.line(grid, (0, y), (width, y), (92, 74, 62), 6)
     settings = turned(DEFAULTS, KNOBS[name], KNOBS[name][end])
-    settings["model"] = KNOBS[name].get("model", "ptlens")
+    settings["model"] = KNOBS[name].get("models", ["ptlens"])[0]
     result = same_size(correct(grid, build_map(settings, width, height)), width, height)
     return encoded(".png", cv2.resize(result, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
 
@@ -260,6 +317,11 @@ def same_size(picture, width, height):
     return cv2.copyMakeBorder(
         picture, 0, height - down, 0, width - across, cv2.BORDER_CONSTANT, value=(44, 36, 32)
     )
+
+
+def with_height(picture, height):
+    down, across = picture.shape[:2]
+    return cv2.resize(picture, (round(across * height / down), height), interpolation=cv2.INTER_AREA)
 
 
 def encoded(kind, picture):
@@ -361,9 +423,12 @@ class Screen:
 
     def shown_frame(self):
         """Return the video frame on screen, before on the left and after on the right."""
+        # Shrunk for the screen only: packing a full size picture takes far longer than correcting it.
+        if self.settings["camera360"]:
+            before, views = self.shown, correct(self.shown, self.lens_map)
+            return encoded(".jpg", np.hstack([with_height(picture, 480) for picture in (before, views)]))
         after = same_size(correct(self.shown, self.lens_map), self.width, self.height)
         both = np.hstack([self.shown, after])
-        # Shrunk for the screen only: packing a full size picture takes far longer than correcting it.
         shrink = min(1, 960 / self.width)
         return encoded(".jpg", cv2.resize(both, None, fx=shrink, fy=shrink))
 

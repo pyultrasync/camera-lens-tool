@@ -30,6 +30,7 @@
   .turn button { padding: 0; width: 26px; height: 28px; }
   .knob p { margin: 0; color: var(--soft); font-size: 14px; }
   fieldset { margin-inline: 0; }
+  fieldset label { white-space: nowrap; }
   legend { font-weight: 600; padding: 0; float: left; margin-right: 12px; }
   summary { cursor: pointer; margin: 4px 0 10px; font-weight: 600; }
   .video { display: flex; justify-content: space-between; align-items: center; }
@@ -38,7 +39,19 @@
   h2 { font-size: 15px; margin: 0; }
   h2 span { font-weight: 400; color: var(--soft); }
   canvas { width: 100%; margin-bottom: 8px; background: #20242c; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .views { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+  .views figure { margin: 0; }
+  .views canvas { aspect-ratio: 900 / 640; object-fit: contain; margin: 0; display: block; background: none; }
+  figcaption { font-size: 14px; color: var(--soft); }
+  #rings { margin: 0; font-size: 14px; }
+  .ceiling { grid-template-columns: minmax(0, 1fr); }
+  .ceiling > canvas { max-width: 640px; }
+  .ceiling .photo-after { order: 1; }
+  .ceiling .video, .ceiling #video-before { order: 2; }
+  .ceiling .video-after { order: 3; }
+  [hidden] { display: none !important; }
+  @media (max-width: 600px) { .views { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
 </style>
 <header>
   <h1>Camera lens tool</h1>
@@ -56,25 +69,35 @@
       <legend>Lens model</legend>
       <label><input type="radio" name="model" value="ptlens"> Lens numbers</label>
       <label><input type="radio" name="model" value="curve"> Curve</label>
-      <p>Curve suits a very wide lens that gives a round picture.</p>
+      <label><input type="radio" name="model" value="ceiling"> Ceiling views</label>
+      <p>Curve suits a very wide lens that gives a round picture. Ceiling views cuts the round picture of a camera
+        that looks straight down into a top view and upright views round it.</p>
     </fieldset>
   </section>
   <section class="pictures" aria-label="Pictures">
     <h2>Picture before <span id="hint" hidden>Click the picture to set the lens centre</span></h2>
-    <h2>Picture after <span id="size"></span></h2>
+    <h2 class="photo-after">Picture after <span id="size"></span></h2>
     <canvas id="before" role="img" aria-label="The picture as the camera sees it"></canvas>
+    <p id="rings" hidden>Someone whose feet are both just outside the orange inner ring should have their whole head
+      inside the blue top ring.</p>
     <canvas id="after" role="img" aria-label="The corrected picture"></canvas>
+    <div id="after-views" class="views photo-after" hidden></div>
     <div class="video"><h2>Video before</h2>
       <span><button id="pause">Pause</button> <button id="pick">Work on this frame</button></span></div>
-    <h2>Video after <span id="rate"></span></h2>
+    <h2 class="video-after">Video after <span id="rate"></span></h2>
     <canvas id="video-before" role="img" aria-label="The video as the camera sees it"></canvas>
     <canvas id="video-after" role="img" aria-label="The corrected video"></canvas>
+    <div id="video-after-views" class="views video-after" hidden></div>
   </section>
 </main>
 <script>
 const byId = id => document.getElementById(id);
 const sliders = {};
 let state, snapshot;
+let turned;  // the lens model the tool itself works with; it follows the page a moment later
+let ceilingUsed;  // a wall camera's file may hold ceiling numbers that nobody chose
+
+function lens() { return state.settings.camera360 ? "ceiling" : state.settings.model; }
 
 async function call(path, settings) {
   const options = settings ? {method: "POST", body: JSON.stringify(settings)} : {};
@@ -98,16 +121,27 @@ function valueText(name, knob) {
   if (name === "barrel") return (distance(knob) / knob.step).toFixed(0) + " steps";
   if (knob.unit === "percent") return Math.round(distance(knob) / knob.step) + " percent";
   const value = state.settings[knob.keys[0]];
+  if (name === "views") return value;
+  if (name === "lens_angle") return value + " degrees";
+  if (name === "top" && !value) return "none";
+  if (["top", "inner", "reach", "overlap"].includes(name)) return Math.round(value * 100) + " percent";
   if (name === "flip" || name === "soft_rim") return value ? "on" : "off";
   return value.toFixed(knob.step < 0.01 ? 3 : 2);
 }
 
 function showKnobs() {
-  document.querySelector(`[name=model][value=${state.settings.model}]`).checked = true;
+  document.querySelector(`[name=model][value=${lens()}]`).checked = true;
+  const ceiling = lens() === "ceiling";
+  document.querySelector(".pictures").classList.toggle("ceiling", ceiling);
+  for (const id of ["after", "video-after"]) {
+    byId(id).hidden = ceiling;
+    byId(id + "-views").hidden = !ceiling;
+  }
+  byId("rings").hidden = !ceiling || !state.settings.top_r || !state.settings.lower_r;
   for (const [name, {slider, output, box}] of Object.entries(sliders)) {
     const knob = state.knobs[name];
-    box.hidden = Boolean(knob.model) && knob.model !== state.settings.model;
-    if (knob.group) byId(knob.group).hidden = box.hidden;  // a group holds the knobs of one model
+    box.hidden = !(knob.models || ["ptlens", "curve"]).includes(lens());
+    if (knob.group) byId(knob.group).hidden = box.hidden;  // the knobs of a group share their models
     const steps = Math.round(distance(knob) / knob.step);
     slider.min = Math.min(slider.min, steps);  // an opened file may hold a value past the end
     slider.max = Math.max(slider.max, steps);
@@ -116,16 +150,18 @@ function showKnobs() {
   }
 }
 
-// For the curve, mark the lens centre and circle on the picture. Only the page draws them.
+// Mark the lens centre and circle on the picture, and the ceiling views. Only the page draws them.
 function showBefore() {
   draw("before", snapshot, state.width, state.height);
-  const curve = state.settings.model === "curve";
-  byId("hint").hidden = !curve;
-  byId("before").style.cursor = curve ? "crosshair" : "";
-  if (!curve) return;
-  const x = (0.5 + state.settings.centre_x) * state.width, y = (0.5 + state.settings.centre_y) * state.height;
-  const radius = state.settings.circle * state.width * Math.sin(1);  // where the curve stops reading
-  const arm = state.width / 40, pen = byId("before").getContext("2d");
+  const round = lens() !== "ptlens";
+  byId("hint").hidden = !round;
+  byId("before").style.cursor = round ? "crosshair" : "";
+  if (!round) return;
+  const pen = byId("before").getContext("2d");
+  if (lens() === "ceiling") drawViewEdges(pen, state.settings, state.width, state.height);
+  const {x, y, radius} = lensCircle(state.settings, state.width, state.height);
+  const arm = state.width / 40;
+  pen.beginPath();
   pen.strokeStyle = "#e11d8f";
   pen.lineWidth = state.width / 400;
   pen.arc(x, y, radius, 0, 2 * Math.PI);
@@ -136,6 +172,62 @@ function showBefore() {
   pen.stroke();
 }
 
+function lensCircle(settings, width, height) {
+  return {
+    x: (0.5 + settings.centre_x) * width,
+    y: (0.5 + settings.centre_y) * height,
+    radius: settings.circle * width * Math.sin(1),  // where the curve stops reading
+  };
+}
+
+// The slices, darker where two overlap, with the ring of the top view and the inner ring the slices start at.
+function drawViewEdges(pen, settings, width, height) {
+  const {x, y, radius} = lensCircle(settings, width, height);
+  const inner = settings.lower_r * radius, reach = settings.upper_r * radius;
+  const slice = 2 * Math.PI / settings.views, half = slice * (1 + settings.overlap) / 2;
+  pen.lineWidth = width / 400;
+  pen.textAlign = "center";
+  pen.textBaseline = "middle";
+  pen.font = `bold ${radius / 8}px system-ui, sans-serif`;
+  for (let number = 0; number < settings.views; number++) {
+    const middle = number * slice, far = (reach + settings.top_r * radius) / 2;
+    pen.beginPath();
+    pen.arc(x, y, reach, middle - half, middle + half);
+    pen.arc(x, y, inner, middle + half, middle - half, true);
+    pen.closePath();
+    pen.fillStyle = "rgb(196 80 12 / .22)";
+    pen.strokeStyle = "rgb(196 80 12 / .6)";
+    pen.fill();
+    pen.stroke();
+    pen.lineWidth *= 2;
+    pen.strokeStyle = "#fff";
+    pen.fillStyle = "#20242c";
+    pen.strokeText(number + 1, x + far * Math.cos(middle), y + far * Math.sin(middle));
+    pen.fillText(number + 1, x + far * Math.cos(middle), y + far * Math.sin(middle));
+    pen.lineWidth /= 2;
+  }
+  pen.lineWidth = width / 200;
+  for (const [ring, colour] of [[inner, "#f07818"], [settings.top_r * radius, "#1769e0"]]) {
+    pen.beginPath();
+    pen.arc(x, y, ring, 0, 2 * Math.PI);
+    pen.strokeStyle = colour;
+    pen.stroke();
+  }
+}
+
+// The small picture beside a knob. The views are drawn here, everything else by the tool.
+function knobPicture(name, knob, end) {
+  if (knob.models?.[0] !== "ceiling") return `/knob/${name}/${end}`;
+  const canvas = document.createElement("canvas"), pen = canvas.getContext("2d");
+  canvas.width = 192;
+  canvas.height = 144;
+  pen.fillStyle = "#fff";
+  pen.fillRect(0, 0, 192, 144);
+  const key = knob.keys[0], value = state.defaults[key] + knob[end] * knob.step;
+  drawViewEdges(pen, {...state.defaults, circle: 0.42, [key]: value}, 192, 144);
+  return canvas.toDataURL();
+}
+
 function addKnob(name, knob) {
   const box = document.createElement("div");
   box.className = "knob";
@@ -143,20 +235,24 @@ function addKnob(name, knob) {
     <div class="top"><label for="${name}">${knob.label}</label><output for="${name}"></output>
       <button aria-label="Reset ${knob.label}">Reset</button></div>
     <div class="turn">
-      <img src="/knob/${name}/low" alt="Turned all the way left">
+      <img src="${knobPicture(name, knob, "low")}" alt="Turned all the way left">
       <button aria-label="${knob.label} one step left">&minus;</button>
       <input type="range" id="${name}" min="${knob.low}" max="${knob.high}" step="1">
       <button aria-label="${knob.label} one step right">+</button>
-      <img src="/knob/${name}/high" alt="Turned all the way right">
+      <img src="${knobPicture(name, knob, "high")}" alt="Turned all the way right">
     </div>
     <p>${knob.text}</p>`;
+  if (name === "lens_angle") box.querySelectorAll("img").forEach(image => image.remove());  // changes no edge
   const slider = box.querySelector("input");
   const [reset, left, right] = box.querySelectorAll("button");
   sliders[name] = {slider, output: box.querySelector("output"), box};
   const within = steps => Math.min(slider.max, Math.max(slider.min, steps));
   const turnTo = steps => {
     const now = Math.round(distance(knob) / knob.step);
-    for (const key of knob.keys) state.settings[key] += (within(steps) - now) * knob.step;
+    for (const key of knob.keys) {
+      state.settings[key] += (within(steps) - now) * knob.step;
+      if (Math.abs(state.settings[key]) < 1e-9) state.settings[key] = 0;  // adding steps can just miss zero
+    }
     changed();
   };
   slider.oninput = () => turnTo(slider.valueAsNumber);
@@ -198,7 +294,9 @@ async function redraw() {
   try {
     while (again) {
       again = false;
+      const sent = lens();
       await call("/turn", state.settings);
+      turned = sent;
       await showAfter();
     }
   } catch (problem) { say(problem.message); }
@@ -216,6 +314,29 @@ function draw(id, picture, width, height, left = 0) {
   canvas.getContext("2d").drawImage(picture, left, 0);
 }
 
+// Draw the ceiling views, which come side by side in one picture, each in its own box.
+function drawViews(id, picture, left = 0) {
+  const tall = picture.height, wide = tall * 900 / 640, all = (picture.width - left) / wide;
+  const top = Math.abs(all - Math.round(all)) > 0.1;  // the square top view leaves part of a width over
+  const names = Array.from({length: Math.round(all - (top ? tall / wide : 0))}, (_, number) => `View ${number + 1}`);
+  if (top) names.unshift("Top view, for a detector made for people seen from above");
+  const box = byId(id);
+  while (box.children.length > names.length) box.lastChild.remove();
+  while (box.children.length < names.length) {
+    box.insertAdjacentHTML("beforeend", "<figure><canvas role=img></canvas><figcaption></figcaption></figure>");
+  }
+  names.forEach((name, number) => {
+    const [canvas, caption] = box.children[number].children;
+    canvas.width = top && number === 0 ? tall : wide;
+    canvas.height = tall;
+    canvas.setAttribute("aria-label", name);
+    canvas.getContext("2d").drawImage(picture, -left, 0);
+    caption.textContent = name;
+    left += canvas.width;
+  });
+  return names.length;
+}
+
 async function showBeforeAnew() {
   snapshot = await fetchPicture("/before");
   showBefore();
@@ -223,13 +344,19 @@ async function showBeforeAnew() {
 
 async function showAfter() {
   const picture = await fetchPicture("/after");
-  draw("after", picture, state.width, state.height);
-  byId("size").textContent = `${picture.width} x ${picture.height} pixels`;
+  if (lens() === "ceiling") {
+    byId("size").textContent = `${drawViews("after-views", picture)} views`;
+  } else {
+    draw("after", picture, state.width, state.height);
+    byId("size").textContent = `${picture.width} x ${picture.height} pixels`;
+  }
   stale = true;
 }
 
 async function load() {
   state = await (await call("/state")).json();
+  ceilingUsed = state.settings.camera360;
+  turned = lens();
   if (!Object.keys(sliders).length) Object.entries(state.knobs).forEach(([name, knob]) => addKnob(name, knob));
   showKnobs();
   byId("reopen").disabled = !state.saved;
@@ -242,12 +369,18 @@ function onClick(id, action) {
 }
 for (const choice of document.querySelectorAll("[name=model]")) {
   choice.onchange = () => {
-    state.settings.model = choice.value;
+    state.settings.camera360 = choice.value === "ceiling";
+    if (!state.settings.camera360) state.settings.model = choice.value;
+    else {
+      if (!ceilingUsed) for (const key of ["top_r", "lower_r", "upper_r", "overlap"]) state.settings[key] = state.defaults[key];
+      ceilingUsed = true;
+      byId("Fine tuning: the round lens picture").open = true;  // the ring has to be fitted first
+    }
     changed();
   };
 }
 onClick("reset", async () => {
-  Object.assign(state.settings, state.defaults, {model: state.settings.model});
+  Object.assign(state.settings, state.defaults, {model: state.settings.model, camera360: state.settings.camera360});
   changed();
 });
 onClick("save", async () => {
@@ -279,7 +412,7 @@ onClick("pick", async () => {
   await showAfter();
 });
 byId("before").onclick = event => {
-  if (state.settings.model !== "curve") return;
+  if (lens() === "ptlens") return;
   const {clientWidth, clientHeight} = event.target;
   const parts = {centre_across: event.offsetX / clientWidth, centre_down: event.offsetY / clientHeight};
   for (const [name, part] of Object.entries(parts)) {
@@ -297,13 +430,16 @@ async function play() {
   const recent = [];
   while (true) {
     while (paused && !stale) await new Promise(done => setTimeout(done, 50));
-    const start = performance.now(), path = paused && recent.length ? "/shown" : "/frame";
+    const asked = turned, start = performance.now(), path = paused && recent.length ? "/shown" : "/frame";
     stale = false;
     try {
       const both = await fetchPicture(path);
-      const width = both.width / 2;
-      if (path === "/frame") draw("video-before", both, width, both.height);
-      draw("video-after", both, width, both.height, -width);
+      const ceiling = lens() === "ceiling";
+      const width = ceiling ? Math.round(both.height * state.width / state.height) : both.width / 2;
+      if (asked !== lens()) continue;  // corrected for the lens model chosen before
+      if (path === "/frame" || ceiling) draw("video-before", both, width, both.height);
+      if (ceiling) drawViews("video-after-views", both, width);
+      else draw("video-after", both, width, both.height, -width);
     } catch (problem) {
       say(problem.message);
       return;
