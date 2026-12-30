@@ -1,0 +1,32 @@
+[project]
+name = "camera-lens-tool"
+version = "0.1.0"
+description = "Straighten a wide camera picture by turning knobs, and use the result on live video"
+readme = "README.md"
+license = "Apache-2.0 AND CC-BY-SA-3.0"  # the code, and the demo photo hall.jpg
+requires-python = ">=3.10"
+dependencies = [
+    "lensfunpy>=1.18.0",
+    "numpy>=2.2.6",
+    "opencv-python-headless>=5.1.0.95",
+]
+
+[dependency-groups]
+dev = [
+    "playwright>=1.66.1",
+    "pytest>=8",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+extend-select = ["I", "N8", "UP", "B"]
+
+[project.scripts]
+lens = "camera_lens_tool.screen:main"

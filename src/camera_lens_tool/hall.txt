@@ -1,0 +1,10 @@
+hall.jpg
+
+Title:   St. Joseph Church - Macton, ON (Interior)(Fisheye)
+Author:  JFVoll
+Source:  https://commons.wikimedia.org/wiki/File:St._Joseph_Church_-_Macton,_ON_(Interior)(Fisheye).jpg
+Licence: CC BY-SA 3.0, https://creativecommons.org/licenses/by-sa/3.0
+Changes: resized to 1280 x 720 pixels
+
+The photo, and any corrected copy of it, stays under CC BY-SA 3.0. That includes docs/before-after.jpg and the
+photo shown in docs/screen.png. The code of this project is under Apache-2.0.
