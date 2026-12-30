@@ -59,7 +59,16 @@ def bend(a, b, c, width, height):
     lens = database.find_lenses(camera, "maker", "lens")[0]
     modifier = lensfunpy.Modifier(lens, camera.crop_factor, width, height)
     modifier.initialize(FOCAL_LENGTH, aperture=1.4, distance=10)
-    return modifier.apply_geometry_distortion()
+    rough = modifier.apply_geometry_distortion()
+    # The library's fast arithmetic makes the map jump every 4 pixels, which shows as jagged edges. The model is
+    # a cubic of the distance from the middle, so find that cubic on every 7th pixel and use it for all of them.
+    middle = np.array([width - 1, height - 1]) / 2
+    away = np.stack(np.meshgrid(np.arange(width), np.arange(height)), axis=2) - middle
+    distance = np.hypot(away[..., 0], away[..., 1]) / width
+    terms = away[::7, ::7, :, None] * distance[::7, ::7, None, None] ** np.arange(4)
+    cubic = np.linalg.lstsq(terms.reshape(-1, 4), (rough[::7, ::7] - middle).ravel(), rcond=None)[0]
+    smooth = middle + away * np.polynomial.polynomial.polyval(distance, cubic)[..., None]
+    return smooth.astype(np.float32)
 
 
 def curve(settings, width, height):
