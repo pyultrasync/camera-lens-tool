@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Camera lens tool</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #20242c; --soft: #5d6675; --line: #dcdfe5; --accent: #c4500c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: var(--ink); background: #f5f6f8; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 12px 20px;
+    background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  h1 { font-size: 18px; margin: 0; }
+  header p { margin: 0 auto 0 0; color: var(--soft); }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 20px; padding: 16px 20px; align-items: start; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid #b9bfca; border-radius: 6px; background: #fff;
+    color: inherit; cursor: pointer; }
+  button:hover:enabled { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #message { padding: 0 20px; margin: 10px 0 0; min-height: 21px; overflow-wrap: anywhere; }
+  .knob { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; }
+  .top { display: flex; align-items: baseline; gap: 10px; }
+  .top label { font-weight: 600; }
+  .top output { margin-right: auto; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .top button { padding: 1px 10px; font-size: 13px; }
+  .turn { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+  .turn img { width: 76px; border: 1px solid var(--line); }
+  .turn input { flex: 1; min-width: 0; accent-color: var(--accent); }
+  .turn button { padding: 0; width: 26px; height: 28px; }
+  .knob p { margin: 0; color: var(--soft); font-size: 14px; }
+  fieldset { margin-inline: 0; }
+  legend { font-weight: 600; padding: 0; float: left; margin-right: 12px; }
+  summary { cursor: pointer; margin: 4px 0 10px; font-weight: 600; }
+  .video { display: flex; justify-content: space-between; align-items: center; }
+  .video button { padding: 2px 10px; font-size: 13px; }
+  .pictures { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+  h2 { font-size: 15px; margin: 0; }
+  h2 span { font-weight: 400; color: var(--soft); }
+  canvas { width: 100%; margin-bottom: 8px; background: #20242c; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+</style>
+<header>
+  <h1>Camera lens tool</h1>
+  <p>Turn the knobs until straight things look straight.</p>
+  <button id="reset">Reset all</button>
+  <button id="open">Open settings file</button>
+  <input id="file" type="file" accept=".json" hidden>
+  <button id="reopen">Reopen last save</button>
+  <button id="save" class="main">Save</button>
+</header>
+<p id="message" role="status"></p>
+<main>
+  <section id="knobs" aria-label="Knobs">
+    <fieldset class="knob">
+      <legend>Lens model</legend>
+      <label><input type="radio" name="model" value="ptlens"> Lens numbers</label>
+      <label><input type="radio" name="model" value="curve"> Curve</label>
+      <p>Curve suits a very wide lens that gives a round picture.</p>
+    </fieldset>
+  </section>
+  <section class="pictures" aria-label="Pictures">
+    <h2>Picture before <span id="hint" hidden>Click the picture to set the lens centre</span></h2>
+    <h2>Picture after <span id="size"></span></h2>
+    <canvas id="before" role="img" aria-label="The picture as the camera sees it"></canvas>
+    <canvas id="after" role="img" aria-label="The corrected picture"></canvas>
+    <div class="video"><h2>Video before</h2>
+      <span><button id="pause">Pause</button> <button id="pick">Work on this frame</button></span></div>
+    <h2>Video after <span id="rate"></span></h2>
+    <canvas id="video-before" role="img" aria-label="The video as the camera sees it"></canvas>
+    <canvas id="video-after" role="img" aria-label="The corrected video"></canvas>
+  </section>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const sliders = {};
+let state, snapshot;
+
+async function call(path, settings) {
+  const options = settings ? {method: "POST", body: JSON.stringify(settings)} : {};
+  const answer = await fetch(path, options).catch(() => {
+    throw Error("The tool is not running any more. Start it again in the terminal, then use the new page.");
+  });
+  if (!answer.ok) throw Error(await answer.text());
+  return answer;
+}
+
+function say(text) { byId("message").textContent = text; }
+
+// How far a knob is from its default. Barrel moves three numbers, so it shows their average.
+function distance(knob) {
+  const moved = knob.keys.map(key => state.settings[key] - state.defaults[key]);
+  return moved.reduce((sum, one) => sum + one) / moved.length;
+}
+
+function valueText(name, knob) {
+  if (name === "rotate") return (distance(knob) * 180 / Math.PI).toFixed(0) + " degrees";
+  if (name === "barrel") return (distance(knob) / knob.step).toFixed(0) + " steps";
+  if (knob.unit === "percent") return Math.round(distance(knob) / knob.step) + " percent";
+  const value = state.settings[knob.keys[0]];
+  if (name === "flip" || name === "soft_rim") return value ? "on" : "off";
+  return value.toFixed(knob.step < 0.01 ? 3 : 2);
+}
+
+function showKnobs() {
+  document.querySelector(`[name=model][value=${state.settings.model}]`).checked = true;
+  for (const [name, {slider, output, box}] of Object.entries(sliders)) {
+    const knob = state.knobs[name];
+    box.hidden = Boolean(knob.model) && knob.model !== state.settings.model;
+    if (knob.group) byId(knob.group).hidden = box.hidden;  // a group holds the knobs of one model
+    const steps = Math.round(distance(knob) / knob.step);
+    slider.min = Math.min(slider.min, steps);  // an opened file may hold a value past the end
+    slider.max = Math.max(slider.max, steps);
+    slider.value = steps;
+    output.textContent = valueText(name, knob);
+  }
+}
+
+// For the curve, mark the lens centre and circle on the picture. Only the page draws them.
+function showBefore() {
+  draw("before", snapshot, state.width, state.height);
+  const curve = state.settings.model === "curve";
+  byId("hint").hidden = !curve;
+  byId("before").style.cursor = curve ? "crosshair" : "";
+  if (!curve) return;
+  const x = (0.5 + state.settings.centre_x) * state.width, y = (0.5 + state.settings.centre_y) * state.height;
+  const radius = state.settings.circle * state.width * Math.sin(1);  // where the curve stops reading
+  const arm = state.width / 40, pen = byId("before").getContext("2d");
+  pen.strokeStyle = "#e11d8f";
+  pen.lineWidth = state.width / 400;
+  pen.arc(x, y, radius, 0, 2 * Math.PI);
+  pen.moveTo(x - arm, y);
+  pen.lineTo(x + arm, y);
+  pen.moveTo(x, y - arm);
+  pen.lineTo(x, y + arm);
+  pen.stroke();
+}
+
+function addKnob(name, knob) {
+  const box = document.createElement("div");
+  box.className = "knob";
+  box.innerHTML = `
+    <div class="top"><label for="${name}">${knob.label}</label><output for="${name}"></output>
+      <button aria-label="Reset ${knob.label}">Reset</button></div>
+    <div class="turn">
+      <img src="/knob/${name}/low" alt="Turned all the way left">
+      <button aria-label="${knob.label} one step left">&minus;</button>
+      <input type="range" id="${name}" min="${knob.low}" max="${knob.high}" step="1">
+      <button aria-label="${knob.label} one step right">+</button>
+      <img src="/knob/${name}/high" alt="Turned all the way right">
+    </div>
+    <p>${knob.text}</p>`;
+  const slider = box.querySelector("input");
+  const [reset, left, right] = box.querySelectorAll("button");
+  sliders[name] = {slider, output: box.querySelector("output"), box};
+  const within = steps => Math.min(slider.max, Math.max(slider.min, steps));
+  const turnTo = steps => {
+    const now = Math.round(distance(knob) / knob.step);
+    for (const key of knob.keys) state.settings[key] += (within(steps) - now) * knob.step;
+    changed();
+  };
+  slider.oninput = () => turnTo(slider.valueAsNumber);
+  left.onclick = () => turnTo(slider.valueAsNumber - 1);
+  right.onclick = () => turnTo(slider.valueAsNumber + 1);
+  reset.onclick = () => {
+    for (const key of knob.keys) state.settings[key] = state.defaults[key];
+    changed();
+  };
+  groupBox(knob.group).append(box);
+}
+
+// The four main knobs have no group and stay on top; the others are folded.
+function groupBox(title) {
+  if (!title) return byId("knobs");
+  if (!byId(title)) {
+    const group = document.createElement("details");
+    group.id = title;
+    group.innerHTML = `<summary>${title}</summary>`;
+    byId("knobs").append(group);
+  }
+  return byId(title);
+}
+
+let busy = false, again = false, redrawn = Promise.resolve();
+let paused = false, stale = false;  // stale: the video on screen was corrected with older settings
+
+function changed() {
+  showKnobs();
+  say("");
+  again = true;
+  if (!busy) redrawn = redraw();
+  showBefore();
+}
+
+// Redraw with the newest settings; while one redraw runs, only the last change waits.
+async function redraw() {
+  busy = true;
+  try {
+    while (again) {
+      again = false;
+      await call("/turn", state.settings);
+      await showAfter();
+    }
+  } catch (problem) { say(problem.message); }
+  busy = false;
+}
+
+async function fetchPicture(path) {
+  return createImageBitmap(await (await call(path)).blob());
+}
+
+function draw(id, picture, width, height, left = 0) {
+  const canvas = byId(id);
+  canvas.width = width;  // setting the size also clears it
+  canvas.height = height;
+  canvas.getContext("2d").drawImage(picture, left, 0);
+}
+
+async function showBeforeAnew() {
+  snapshot = await fetchPicture("/before");
+  showBefore();
+}
+
+async function showAfter() {
+  const picture = await fetchPicture("/after");
+  draw("after", picture, state.width, state.height);
+  byId("size").textContent = `${picture.width} x ${picture.height} pixels`;
+  stale = true;
+}
+
+async function load() {
+  state = await (await call("/state")).json();
+  if (!Object.keys(sliders).length) Object.entries(state.knobs).forEach(([name, knob]) => addKnob(name, knob));
+  showKnobs();
+  byId("reopen").disabled = !state.saved;
+  await showBeforeAnew();
+  await showAfter();
+}
+
+function onClick(id, action) {
+  byId(id).onclick = () => action().catch(problem => say(problem.message));
+}
+for (const choice of document.querySelectorAll("[name=model]")) {
+  choice.onchange = () => {
+    state.settings.model = choice.value;
+    changed();
+  };
+}
+onClick("reset", async () => {
+  Object.assign(state.settings, state.defaults, {model: state.settings.model});
+  changed();
+});
+onClick("save", async () => {
+  await call("/save", state.settings);
+  byId("reopen").disabled = false;
+  say(`Saved in ${state.folder}`);
+});
+onClick("reopen", async () => {
+  await redrawn;  // or a turn still on its way would replace what is reopened
+  await call("/reopen", {});
+  await load();
+  say(`Reopened from ${state.folder}`);
+});
+
+byId("open").onclick = () => byId("file").click();
+byId("file").onchange = async event => {
+  const file = event.target.files[0];
+  try {
+    await redrawn;
+    await call("/open", JSON.parse(await file.text()));
+    await load();
+    say(`Opened ${file.name}`);
+  } catch (problem) { say(problem.message); }
+  event.target.value = "";  // so the same file can be opened again
+};
+onClick("pick", async () => {
+  await call("/pick", {});
+  await showBeforeAnew();
+  await showAfter();
+});
+byId("before").onclick = event => {
+  if (state.settings.model !== "curve") return;
+  const {clientWidth, clientHeight} = event.target;
+  const parts = {centre_across: event.offsetX / clientWidth, centre_down: event.offsetY / clientHeight};
+  for (const [name, part] of Object.entries(parts)) {
+    sliders[name].slider.value = (part - 0.5) / state.knobs[name].step;
+    sliders[name].slider.oninput();
+  }
+};
+
+byId("pause").onclick = () => {
+  paused = !paused;
+  byId("pause").textContent = paused ? "Play" : "Pause";
+};
+
+async function play() {
+  const recent = [];
+  while (true) {
+    while (paused && !stale) await new Promise(done => setTimeout(done, 50));
+    const start = performance.now(), path = paused && recent.length ? "/shown" : "/frame";
+    stale = false;
+    try {
+      const both = await fetchPicture(path);
+      const width = both.width / 2;
+      if (path === "/frame") draw("video-before", both, width, both.height);
+      draw("video-after", both, width, both.height, -width);
+    } catch (problem) {
+      say(problem.message);
+      return;
+    }
+    if (path === "/shown") continue;
+    recent.push(start);
+    while (start - recent[0] > 2000) recent.shift();
+    if (recent.length > 1) {
+      byId("rate").textContent = Math.round(1000 * (recent.length - 1) / (start - recent[0])) + " frames per second";
+    }
+    // A camera sets its own pace. Waiting here as well would make the page fall behind it.
+    const early = state.file_frames_per_second ? 1000 / state.file_frames_per_second - (performance.now() - start) : 0;
+    await new Promise(done => setTimeout(done, Math.max(0, early)));
+  }
+}
+
+load().then(play).catch(problem => say(problem.message));
+</script>
+</html>
