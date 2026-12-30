@@ -19,6 +19,17 @@ CURVE_KEYS = {
     "centre_down": ["centre_y"],
     "soft_rim": ["soft_rim"],
 }
+CEILING_KEYS = {
+    "views": ["views"],
+    "top": ["top_r"],
+    "inner": ["lower_r"],
+    "reach": ["upper_r"],
+    "overlap": ["overlap"],
+    "circle": ["circle"],
+    "centre_across": ["centre_x"],
+    "centre_down": ["centre_y"],
+    "lens_angle": ["lens_angle"],
+}
 KEYS_MOVED = {
     "barrel": ["x_factor", "y_factor", "z_factor"],
     "rotate": ["rotate"],
@@ -63,7 +74,7 @@ def settled(page, screen):
 
 
 def knobs_on_screen(page):
-    return {knob for knob in KEYS_MOVED | CURVE_KEYS if page.locator(f"#{knob}").is_visible()}
+    return {knob for knob in KEYS_MOVED | CURVE_KEYS | CEILING_KEYS if page.locator(f"#{knob}").is_visible()}
 
 
 def unfold(page):
@@ -90,7 +101,7 @@ def test_curve_is_a_second_lens_model_with_its_own_knobs(page, screen):
     page.get_by_label("Curve", exact=True).check()
     assert knobs_on_screen(page) == MAIN_KNOBS - {"barrel"} | {"strength"}
     unfold(page)
-    assert page.locator("summary:visible").count() == 3  # the fine tuning of the other lens model is hidden
+    assert page.locator("summary:visible").count() == 4  # the fine tuning of the other lens model is hidden
     shared = set(KEYS_MOVED) - {"barrel", "a", "b", "c"}
     assert knobs_on_screen(page) == set(CURVE_KEYS) | shared
     turn_each(page, screen, CURVE_KEYS)
@@ -158,6 +169,66 @@ def test_every_knob_then_save_and_reopen(page, screen):
     with page.expect_response("**/before"):  # the page fetches the new picture
         page.get_by_role("button", name="Work on this frame").click()
     assert screen.picture is screen.shown
+
+
+def test_ceiling_views_are_shown_saved_and_reopened(page, screen):
+    page.get_by_label("Ceiling views").check()
+    assert settled(page, screen) == DEFAULTS | {"camera360": True}
+    page.get_by_text("Fine tuning: the lens angle").click()
+    assert knobs_on_screen(page) == set(CEILING_KEYS)  # the ring that has to be fitted is not folded away
+    turn_each(page, screen, CEILING_KEYS)
+
+    def shown():
+        for kind in ("after", "video-after"):
+            names = page.locator(f"#{kind}-views figcaption").all_text_contents()
+            yield [name.split(",")[0] for name in names]
+
+    def turn_to(knob, times, key, count, top=True):
+        for _ in range(times):
+            page.locator(f"#{knob}").press(key)
+        settings = settled(page, screen)
+        names = ["Top view"] * top + [f"View {number}" for number in range(1, count + 1)]
+        expect(page.locator("#video-after-views figure")).to_have_count(len(names))
+        assert list(shown()) == [names, names]
+        page.get_by_role("button", name="Save", exact=True).click()
+        expect(page.locator("#message")).to_contain_text("Saved in")
+        assert len(list(screen.folder.glob("door_*.map.npy"))) == len(names)
+        assert (screen.folder / "door_top.map.npy").exists() == top
+        return dict(settings)
+
+    turn_to("views", 1, "ArrowRight", 6)
+    saved = turn_to("top", 10, "ArrowLeft", 6, top=False)
+    assert saved["top_r"] == 0
+
+    page.get_by_label("Lens numbers").check()
+    expect(page.locator("#after")).to_be_visible()
+    expect(page.locator("#after-views")).to_be_hidden()
+    page.get_by_label("Ceiling views").check()
+    assert settled(page, screen) == saved  # looking at another lens model loses nothing
+    page.get_by_role("button", name="Reset all").click()
+    assert settled(page, screen) == DEFAULTS | {"camera360": True}
+    page.get_by_role("button", name="Reopen last save").click()
+    expect(page.locator("#message")).to_contain_text("Reopened from")
+    assert settled(page, screen) == saved
+    expect(page.get_by_label("Ceiling views")).to_be_checked()
+
+
+def test_no_other_video_is_shown_as_ceiling_views(page):
+    waiting = []
+    page.route("**/turn", waiting.append)
+    page.get_by_label("Ceiling views").check()
+    page.wait_for_timeout(500)  # frames keep coming, still for a wall camera
+    assert page.locator("#video-after-views figure").count() == 0
+    waiting[0].continue_()
+    expect(page.locator("#video-after-views figure")).to_have_count(6)
+
+
+def test_ceiling_views_start_from_their_defaults_in_a_wall_camera_folder(page, screen):
+    wall = DEFAULTS | {"upper_r": 0.7, "lower_r": 0.1, "overlap": 0.1}  # what a wall camera's file may hold
+    screen.save(wall)
+    page.reload()
+    page.get_by_label("Ceiling views").check()
+    assert settled(page, screen) == DEFAULTS | {"camera360": True}
 
 
 def ring_on(page):

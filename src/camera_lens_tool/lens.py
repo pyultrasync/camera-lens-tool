@@ -2,6 +2,7 @@
 
 import json
 import math
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import cv2
 import lensfunpy
 import numpy as np
 
-# Every key of the settings file. The last five describe a ceiling camera and are only kept.
+# Every key of the settings file. The last eight describe a ceiling camera; a wall camera only keeps them.
 DEFAULTS = {
     "model": "ptlens",  # or "curve"; each uses its own lens numbers and all the others are shared
     "x_factor": 0.027509,
@@ -33,11 +34,16 @@ DEFAULTS = {
     "limit_right": 0,
     "flip": 0,
     "camera360": False,
-    "upper_r": 0.7,
-    "lower_r": 0.1,
-    "overlap": 0.1,
-    "middle_alpha": 0.25,
+    "views": 5,  # views round the top view
+    "top_r": 0.5,  # how far out the top view looks, as a share of the lens circle; 0 for no top view
+    "lower_r": 0.15,  # where the views round it start and end
+    "upper_r": 0.9,
+    "overlap": 0.4,  # how much wider a view is than its slice of the circle
+    "lens_angle": 180,  # degrees the lens sees from rim to rim
+    "middle_alpha": 0.25,  # only kept, for an earlier version of this tool
 }
+CEILING_KEYS_ADDED = ("views", "top_r", "lens_angle")  # an earlier version of this tool does not know them
+VIEW_WIDTH, VIEW_HEIGHT = 900, 640  # the top view is VIEW_HEIGHT x VIEW_HEIGHT
 
 FOCAL_LENGTH = 28.0
 CROP_FACTOR = 0.577
@@ -94,7 +100,12 @@ def curve(settings, width, height):
 
 
 def build_map(settings, width, height):
-    """Turn the settings into a height x width x 2 float32 map for cv2.remap."""
+    """Turn the settings into a height x width x 2 float32 map for cv2.remap.
+
+    For a ceiling camera it holds all views side by side.
+    """
+    if settings["camera360"]:
+        return np.hstack(list(view_maps(settings, width, height).values()))
     middle_across, middle_down = width / 2, height / 2
     if settings["model"] == "curve":
         across, down = curve(settings, width, height)
@@ -127,6 +138,42 @@ def build_map(settings, width, height):
     return full[top : height - bottom, left : width - right]
 
 
+def view_maps(settings, width, height):
+    """Return the maps for cv2.remap of a ceiling camera by name: "top", then "view1", "view2" and so on.
+
+    The top view is flat and looks straight down. The others are slices of the lens circle round it, unrolled
+    with the rim at the top.
+    """
+    centre = width * (0.5 + settings["centre_x"]), height * (0.5 + settings["centre_y"])
+    rim = settings["circle"] * width * math.sin(1)  # the ring the page shows, the same as for the curve
+    maps = {}
+    if settings["top_r"]:
+        half_angle, middle = math.radians(settings["lens_angle"] / 2), (VIEW_HEIGHT - 1) / 2
+        focal = middle / math.tan(settings["top_r"] * half_angle)
+        across, down = np.meshgrid(np.arange(VIEW_HEIGHT) - middle, np.arange(VIEW_HEIGHT) - middle)
+        distance = np.hypot(across, down)
+        pull = np.arctan(distance / focal) / half_angle * rim / distance
+        maps["top"] = across * pull, down * pull
+    away = np.linspace(settings["upper_r"] * rim, settings["lower_r"] * rim, VIEW_HEIGHT)[:, None]
+    slice_angle = 2 * math.pi / settings["views"]
+    across_view = np.linspace(-0.5, 0.5, VIEW_WIDTH) * slice_angle * (1 + settings["overlap"])
+    for number in range(settings["views"]):  # the first view looks right, the next ones follow clockwise
+        angle = number * slice_angle + across_view
+        maps[f"view{number + 1}"] = away * np.cos(angle), away * np.sin(angle)
+    return {name: (np.stack(source, axis=2) + centre).astype(np.float32) for name, source in maps.items()}
+
+
+def to_original(points, lens_map):
+    """Return where points x, y of a corrected picture or view are in the original picture.
+
+    A point outside the view is moved to its border first.
+    """
+    points = np.asarray(points, np.float32).reshape(-1, 1, 2)
+    if not len(points):  # a frame without detections
+        return points.reshape(0, 2)
+    return cv2.remap(lens_map, points, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).reshape(-1, 2)
+
+
 def correct(frame, lens_map):
     """Straighten one picture or video frame."""
     return cv2.remap(frame, lens_map, None, cv2.INTER_LINEAR)
@@ -145,15 +192,32 @@ def files_in(folder):
 
 
 def save_folder(folder, settings, lens_map, picture):
-    """Write the four files of one camera."""
+    """Write the files of one camera: the settings and picture, and a map and corrected picture for each view."""
     settings_file, map_file, picture_file, corrected_file = files_in(folder)
-    settings_file.parent.mkdir(parents=True, exist_ok=True)
-    np.save(map_file, lens_map)
+    folder = settings_file.parent
+    folder.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(str(picture_file), picture)
-    cv2.imwrite(str(corrected_file), correct(picture, lens_map))
+    # Maps of an earlier save, perhaps of another kind of camera, must not be left to be loaded by mistake. A picture
+    # goes only with its map, so nothing else in the folder is touched.
+    own_map = re.compile(rf"({re.escape(folder.name)}(?:_top|_view\d+)?)\.map\.npy")
+    for found in [own_map.fullmatch(path.name) for path in folder.iterdir()]:
+        if found:
+            (folder / found[0]).unlink()
+            old_picture = corrected_file if found[0] == map_file.name else folder / f"{found[1]}.png"
+            old_picture.unlink(missing_ok=True)
+    if settings["camera360"]:
+        for name, view_map in view_maps(settings, picture.shape[1], picture.shape[0]).items():
+            np.save(folder / f"{folder.name}_{name}.map.npy", view_map)
+            cv2.imwrite(str(folder / f"{folder.name}_{name}.png"), correct(picture, view_map))
+    else:
+        np.save(map_file, lens_map)
+        cv2.imwrite(str(corrected_file), correct(picture, lens_map))
     saved = dict(settings)
     if not settings["flip"]:
         del saved["flip"]  # an earlier version of this tool flips whenever the key is there
+    if not settings["camera360"]:
+        for key in CEILING_KEYS_ADDED:
+            del saved[key]
     settings_file.write_text(json.dumps(saved, indent=4, sort_keys=True))
 
 
@@ -161,8 +225,8 @@ def read_settings(saved):
     """Return the settings held in a settings file, written by this tool or an earlier version of it."""
     if "x_factor" not in saved:
         raise ValueError("This is not a knob settings file.")
-    if saved.get("camera360"):
-        raise ValueError("These settings are for a ceiling camera, which this version cannot straighten yet.")
+    if not 2 <= saved.get("views", 2) <= 8:
+        raise ValueError(f"These settings ask for {saved['views']} ceiling views. This tool makes 2 to 8.")
     return {key: saved.get(key, DEFAULTS[key]) for key in DEFAULTS} | {"flip": int("flip" in saved)}
 
 

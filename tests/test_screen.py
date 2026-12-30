@@ -10,7 +10,7 @@ import pytest
 
 from camera_lens_tool import invented
 from camera_lens_tool import screen as screen_module
-from camera_lens_tool.lens import DEFAULTS, build_map, correct
+from camera_lens_tool.lens import DEFAULTS, build_map, correct, view_maps
 from camera_lens_tool.screen import KNOBS, Screen, make_server
 
 
@@ -34,7 +34,9 @@ def ask(screen):
 
         def request(method, path, body=None, headers=None):
             connection = HTTPConnection(*server.server_address)
-            connection.request(method, path, json.dumps(body), headers or {})
+            # The server reads no body of a GET, and closing with one unread can cut its answer off.
+            sent = None if body is None else json.dumps(body)
+            connection.request(method, path, sent, headers or {})
             answer = connection.getresponse()
             content = answer.read()
             connection.close()
@@ -75,6 +77,14 @@ def test_video_shows_before_and_after_with_the_saved_correction_and_loops(ask, s
     assert np.abs(frames[40] - frames[0]).mean() > 1
     assert np.array_equal(frames[invented.FRAMES], frames[0])
     assert ask("GET", "/frame")[0] == 200
+
+
+def test_video_shows_the_ceiling_views_beside_the_frame(screen):
+    screen.turn(DEFAULTS | {"camera360": True})
+    both = seen(screen.next_frame())
+    assert both.shape == (480, 853 + 480 + 5 * 675, 3)
+    top = correct(screen.shown, view_maps(screen.settings, 1280, 720)["top"])
+    assert np.abs(cv2.resize(top, (480, 480), interpolation=cv2.INTER_AREA) - both[:, 853:1333]).mean() < 8
 
 
 def test_a_saved_map_gives_the_very_frames_the_tool_showed(video, screen):
@@ -151,7 +161,7 @@ def test_a_failed_save_tells_the_page_why(ask, screen):
 
 
 def test_every_knob_has_two_different_small_pictures(ask):
-    for name in KNOBS:
+    for name in [name for name, knob in KNOBS.items() if knob.get("models") != ["ceiling"]]:
         low, high = (ask("GET", f"/knob/{name}/{end}") for end in ("low", "high"))
         assert low[0] == high[0] == 200
         assert np.abs(seen(low[1]) - seen(high[1])).mean() > 5
