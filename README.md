@@ -3,6 +3,10 @@
 Wide camera lenses bend straight walls and shelves. With this tool you turn a few labelled knobs until the picture
 looks right, then save the correction as a file you can use on live video.
 
+For a fisheye camera on the ceiling, it cuts the round picture into upright views. In rendered warehouse pictures with
+nobody closer than 2.5 m, a people detector found 75 of 100 people in those views and 21 in the whole picture.
+[Real ceiling footage is untested](#a-camera-on-the-ceiling).
+
 It is for anyone with wide fixed cameras who wants straight pictures without learning lens maths.
 
 ![A hall with bent benches, and the same hall straightened](docs/before-after.jpg)
@@ -25,7 +29,6 @@ the left and watch the benches become straight. Press Ctrl+C in the terminal to 
 - **Lens model** offers a second way to straighten, **Curve**, for lenses that give a round picture. Click the lens
   centre on the picture, open **Fine tuning: the round lens picture** and fit the ring with **Lens circle**, then turn
   **Curve strength**.
-- More knobs are folded below.
 
 ## Your own video
 
@@ -46,7 +49,8 @@ into a flat top view of the middle and five views round it, in which people stan
 1. Choose **Ceiling views** as the lens model.
 2. Click the lens centre and fit the ring with **Lens circle**.
 3. Check the rings by eye: someone whose feet are both just outside the orange ring should have their whole
-   head inside the blue ring. **Inner edge** and **Top view** move them.
+   head inside the blue ring. **Inner edge** and **Top view** move them. The starting numbers keep a person 1.7 m tall whole in at
+   least one view under 3 m and 6 m ceilings.
 
 Under a 3 m ceiling the top view covers about 6 m of floor. The tool runs no detector. With one that
 shrinks every picture to 640 pixels, and so misses people far out, this many of 100 were found:
@@ -57,8 +61,8 @@ shrinks every picture to 640 pixels, and so misses people far out, this many of 
 | Rooms, everybody | 57 | 82 |
 | Rooms, people under the camera | 71 | 72 |
 
-The room pictures were picked for having someone under the camera; right there the views do no better than the whole
-picture. In the warehouse, they gave about 12 boxes on nobody per 100 pictures, against 5. No real ceiling footage was tested. [Credits](docs/credits.md)
+The room pictures were picked for having someone under the camera. No real ceiling footage was tested.
+[Credits](docs/credits.md)
 
 ## What is saved
 
@@ -80,17 +84,20 @@ Load the correction once with `lens_map = numpy.load("door/door.map.npy")`. Then
 `to_original(points, lens_map)` in `camera_lens_tool.lens` turns points of a corrected picture or view back into
 the camera's picture.
 
-## Limits
+## Where it can improve
 
-- You judge the result by eye. There is no automatic calibration and no accuracy number.
-- One correction fits one picture size.
-- Ceiling views are for a camera that looks straight down. Right under it, only the top view shows a whole person.
-- The starting numbers keep a person 1.7 m tall whole in at least one view under 3 m and 6 m ceilings. At 3 m,
-  someone 1.9 m tall can lose the top of the head at 0.85 to 1.0 m from the spot under the camera.
-- Under a 2.5 m ceiling, set **Top view** to 65 percent and leave **Inner edge** as it is, or people near the camera
-  can be cut in every view.
-- More than 5 views need more **Overlap**: 50 percent for 6 views, 60 for 7 or 8.
-- It is not on PyPI.
+Can you help? [Open an issue](https://github.com/pyultrasync/camera-lens-tool/issues).
+
+- **Automatic calibration.** You judge the result by eye. A measured error would help.
+- **Right under a ceiling camera.** Only the top view shows a whole person, and does no better than the whole picture.
+- **Boxes on nobody.** In the warehouse, the views gave about 12 per 100 pictures, the whole picture 5.
+- **Tall people and low ceilings.** At 3 m, someone 1.9 m tall can lose the top of the head at 0.85 to 1.0 m from the
+  spot under the camera. At 2.5 m, set **Top view** to 65 percent and leave **Inner edge** as it is, or people near the
+  camera can be cut in every view.
+- **Real ceiling footage.** Any results would help.
+
+By design, one correction fits one picture size, and ceiling views need a camera that looks straight down. More than 5
+views need more **Overlap**: 50 percent for 6 views, 60 for 7 or 8.
 
 ## Development
 
